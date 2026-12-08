@@ -1,13 +1,13 @@
 # Custom Portfolio · Portfolio-Level Fundamental Analysis
 
-为用户自建的股票篮子（Custom Portfolio / ETF-like Basket，**不是**法律意义上的 ETF）计算穿透式（look-through）组合基本面指标：P/E、P/B、ROE、Debt-to-Equity，以及每 1,000 投资对应的穿透盈利。
+Look-through fundamentals for a user-built stock basket (a Custom Portfolio / ETF-like Basket, not a legally issued ETF): portfolio P/E, P/B, ROE and Debt-to-Equity, plus the look-through earnings attributable to every 1,000 invested.
 
 ```bash
 pip install -r requirements.txt
-streamlit run app.py          # 默认用 Yahoo Finance 实时数据（免费、不需要 key）
-python -m pytest -q           # 26 个测试
-python inspect_yahoo.py AAPL JPM TSM   # 核对 Yahoo 返回的字段
-FINNHUB_API_KEY=xxx python inspect_finnhub.py AAPL JPM TSM   # 接真实数据前先跑这个
+streamlit run app.py                    # live data from Yahoo Finance by default (free, no API key)
+python -m pytest -q                     # run the 26 tests
+python inspect_yahoo.py AAPL JPM TSM    # check the fields Yahoo returns
+FINNHUB_API_KEY=xxx python inspect_finnhub.py AAPL JPM TSM   # check Finnhub fields before using live data
 ```
 
 ## 计算方法
