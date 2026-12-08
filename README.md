@@ -1,6 +1,6 @@
 # Custom Portfolio · Portfolio-Level Fundamental Analysis
 
-Look-through fundamentals for a user-built stock basket (a Custom Portfolio / ETF-like Basket, not a legally issued ETF): portfolio P/E, P/B, ROE and Debt-to-Equity, plus the look-through earnings attributable to every 1,000 invested.
+Look-through fundamentals for a user-built stock basket (a Custom Portfolio / ETF-like Basket, **not** a legally issued ETF): portfolio P/E, P/B, ROE and Debt-to-Equity, plus the look-through earnings attributable to every 1,000 invested.
 
 ```bash
 pip install -r requirements.txt
@@ -10,85 +10,87 @@ python inspect_yahoo.py AAPL JPM TSM    # check the fields Yahoo returns
 FINNHUB_API_KEY=xxx python inspect_finnhub.py AAPL JPM TSM   # check Finnhub fields before using live data
 ```
 
-## 计算方法
+## Methodology
 
-组合价值为 V、在公司 i（市值 MC_i）上的权重为 w_i 时，组合持有该公司 w_i·V / MC_i 的比例。因此任意财务金额 X_i 的穿透份额为 V·w_i·X_i / MC_i。每家公司先转换成三个**无单位、可加总**的量：
+If a portfolio worth V holds weight w_i in company i (market cap MC_i), it owns the fraction w_i·V / MC_i of that company, so its look-through share of any amount X_i is V·w_i·X_i / MC_i. Each company is first reduced to three **unitless, additive** quantities:
 
-| 内部量 | 定义 | 首选来源 → 备选来源 |
+| Input | Definition | Preferred source → fallback |
 |---|---|---|
-| E/P（盈利收益率） | 净利润 / 市值 | 原始金额 → 1 / 供应商 P/E → 供应商 ROE × B/M |
-| B/M（账面市值比） | 股东权益 / 市值 | 原始金额 → 1 / 供应商 P/B |
-| D/M（债务市值比） | 总债务 / 市值 | 原始金额 → 供应商 D/E × B/M |
+| E/P (earnings yield) | net income / market cap | raw amounts → 1 / vendor P/E → vendor ROE × B/M |
+| B/M (book-to-market) | shareholders' equity / market cap | raw amounts → 1 / vendor P/B |
+| D/M (debt-to-market) | total debt / market cap | raw amounts → vendor D/E × B/M |
 
-| 组合指标 | 公式 | 含义 |
+| Portfolio metric | Formula | Meaning |
 |---|---|---|
-| Portfolio P/E | 1 / Σ(w·E/P) | 穿透市值 / 穿透盈利 |
-| Portfolio P/B | 1 / Σ(w·B/M) | 穿透市值 / 穿透权益 |
-| Portfolio ROE | Σ(w·E/P) / Σ(w·B/M) | 穿透净利润 / 穿透权益（与 Σ(w·ROE/PB)/Σ(w/PB) 等价） |
-| Portfolio D/E | Σ(w·D/M) / Σ(w·B/M) | 穿透总债务 / 穿透权益 |
-| Earnings per 1,000 invested | 1000 · Σ(w·E/P) | 盈利暴露估算，**不是 EPS** |
+| Portfolio P/E | 1 / Σ(w·E/P) | look-through market value / look-through earnings |
+| Portfolio P/B | 1 / Σ(w·B/M) | look-through market value / look-through equity |
+| Portfolio ROE | Σ(w·E/P) / Σ(w·B/M) | look-through net income / look-through equity (equivalent to Σ(w·ROE/PB) / Σ(w/PB)) |
+| Portfolio D/E | Σ(w·D/M) / Σ(w·B/M) | look-through total debt / look-through equity |
+| Earnings per 1,000 invested | 1000 · Σ(w·E/P) | an estimate of earnings exposure, **not EPS** |
 
-以上都不是成分股比率的算术加权平均。测试中有手算的两股票例子：正确的组合 P/E 是 28.6x，简单加权平均得到的 35x 是错的。
+None of these is the arithmetic weighted average of the constituents' ratios. The tests include a hand-checked two-stock example: the correct portfolio P/E is 28.6x, while the simple weighted average gives 35x, which is wrong.
 
-**Portfolio EPS 不计算**：EPS 是"每股"指标，各公司股数不同，自建篮子本身也没有股数，所以界面显示"Not directly comparable"并给出解释。
+**No portfolio EPS.** EPS is a per-share figure. Share counts differ across companies, and a custom basket has no share count of its own, so the dashboard shows "Not directly comparable" with an explanation.
 
-## 相对原需求文档的修改
+## Design decisions
 
-1. **亏损股不剔除。** 内部存 E/P 而不是 P/E：亏损公司的 E/P 为负，可以照常加总。剔除亏损股会高估组合盈利、低估 P/E。只有穿透盈利合计 ≤ 0 时，组合 P/E 才显示 Not meaningful。B/M 同理：账面权益为负的公司保留在汇总里。
-2. **部分覆盖的规则写明。** 缺数据的持仓先剔除，剩余权重再归一化，结果标为 PARTIAL，并提示"假设被剔除持仓与已覆盖持仓相似"。
-3. **覆盖率阈值定为 80%**（侧边栏可调）。低于阈值时不显示组合数值。
-4. **金融股不参与 D/E。** 银行、保险的债务属于经营资金，混入会严重扭曲组合 D/E。覆盖率按非金融持仓计算；侧边栏可以关闭这一规则。P/E、P/B、ROE 照常包含金融股。
-5. **币种规则按数据类型区分。** 比率无单位，不需要统一币种。原始金额只在"财报币种 = 市值币种"时使用。像 ADR（例如 TSM：财报用新台币、市值用美元）这种情况会自动改用供应商比率，并给出警告。
-6. **权重不含现金**，界面上有说明。
+1. **Loss-making companies stay in.** The model stores E/P rather than P/E: a loss-maker has a negative E/P and is simply added in. Dropping loss-makers would overstate portfolio earnings and understate P/E. Portfolio P/E shows "Not meaningful" only when total look-through earnings are ≤ 0. The same applies to B/M: companies with negative book equity stay in the aggregate.
+2. **Explicit partial-coverage rule.** Holdings missing the data a metric needs are excluded and the remaining weights are renormalized. The result is flagged PARTIAL, with a note that this assumes the excluded holdings resemble the covered ones.
+3. **Coverage threshold of 80%** (adjustable in the sidebar). Below it, no portfolio value is shown.
+4. **Financials excluded from D/E.** Bank and insurer debt is operating funding; including it badly distorts portfolio D/E. Coverage is then measured against non-financial holdings, and the rule can be switched off in the sidebar. P/E, P/B and ROE still include financials.
+5. **Currency rules depend on the data type.** Ratios are unitless and need no common currency. Raw amounts are used only when the statement currency equals the market-cap currency. For ADRs (e.g. TSM: statements in TWD, market cap in USD) the vendor ratios are used instead, with a warning.
+6. **Weights exclude cash**, as stated in the UI.
 
-其他规则：
-- 财报期间比篮子中最新的期间早 200 天以上，或者缺少期间，该持仓排除。
-- P/E 绝对值超过 1000、P/B 超过 100 视为异常值：给出警告，但不剔除。
-- 每个结果都带 value、status（valid / partial / unavailable / not_meaningful）、coverage_weight、methodology、reporting_period、currency、source、updated_at（取覆盖持仓中最旧的数据时间）、warnings、被排除持仓及原因，以及各持仓对分子的贡献占比（用于溯源）。
+Other rules:
+- A holding whose reporting period is more than 200 days older than the newest one in the basket, or has no reporting period, is excluded.
+- |P/E| above 1,000 or P/B above 100 is flagged as a possible outlier, with a warning, but not excluded.
+- Every result carries value, status (valid / partial / unavailable / not_meaningful), coverage_weight, methodology, reporting_period, currency, source, updated_at (the oldest data among covered holdings), warnings, the excluded holdings with reasons, and each holding's share of the numerator, for traceability.
 
-## 目录
+## Project structure
 
 ```
 portfolio/
   fundamentals_models.py      # ConstituentFundamentals, MetricResult, Holding, WeightBasis ...
-  fundamentals_validation.py  # 期间、币种、异常值检查；推导 E/P、B/M、D/M
+  fundamentals_validation.py  # period, currency and outlier checks; derives E/P, B/M, D/M
   fundamentals_aggregator.py  # calculate_portfolio_pe/pb/roe/debt_to_equity, earnings_per_1000, coverage
-  weights.py                  # current_weights / target_weights（不混用）
+  weights.py                  # current_weights / target_weights (never mixed)
 data/
-  fundamentals.py             # Finnhub 请求 + 12 小时磁盘缓存
-  fundamentals_normalizer.py  # Finnhub 字段 → 内部模型（含单位换算）
-  sample_data.py              # Demo 合成数据（虚构公司）
+  yahoo.py                    # Yahoo Finance (yfinance) fetch + field mapping
+  fundamentals.py             # Finnhub requests + 12-hour disk cache
+  fundamentals_normalizer.py  # Finnhub fields → internal model (with unit conversion)
+  sample_data.py              # synthetic demo data (fictional companies)
 dashboard/
-  portfolio_fundamentals.py   # 组合指标卡片 + EPS 说明卡
-  fundamentals_view.py        # 成分股明细表
-app.py                        # Streamlit 入口
-inspect_finnhub.py            # 打印 Finnhub 原始返回，用来核对字段映射
+  portfolio_fundamentals.py   # portfolio metric cards + EPS explanation card
+  fundamentals_view.py        # constituents breakdown table
+app.py                        # Streamlit entry point
+inspect_yahoo.py              # prints raw Yahoo responses to verify the field mapping
+inspect_finnhub.py            # prints raw Finnhub responses to verify the field mapping
 tests/
 ```
 
-## 数据源
+## Data sources
 
-侧边栏可以选三种数据源：
+The sidebar offers three sources:
 
-- **Yahoo Finance (live)**，默认：通过 yfinance 获取，免费、不用注册。会拿到股价、市值、P/E、P/B、ROE、D/E、EPS，以及最近 4 个季度的净利润、最新的股东权益和总债务。有原始金额时优先按原始金额计算，结果更准。
-  - yfinance 不是 Yahoo 官方接口，字段可能变化，频繁请求也可能被限流。数据缓存 5 分钟，侧边栏有 Refresh 按钮。
-  - 单位已经换算：Yahoo 的 `debtToEquity` 是百分比（150 表示 1.5x），`returnOnEquity` 是小数。
-- **Finnhub (live)**：需要 API key，见下一节。
-- **Demo (synthetic)**：虚构公司和数据，用来查看各种特殊情况的处理效果。
+- **Yahoo Finance (live)**, the default: fetched through yfinance, free and with no sign-up. It provides price, market cap, P/E, P/B, ROE, D/E, EPS, and the last four quarters of net income plus the latest shareholders' equity and total debt. When raw amounts are available they are used first, for more accurate results.
+  - yfinance is not an official Yahoo API: fields may change and frequent requests may be rate-limited. Data is cached for 5 minutes, and the sidebar has a Refresh button.
+  - Units are converted: Yahoo's `debtToEquity` is a percentage (150 means 1.5x) and `returnOnEquity` is a decimal.
+- **Finnhub (live)**: requires an API key; see the next section.
+- **Demo (synthetic)**: fictional companies and numbers that show how each edge case is handled.
 
-## 接入 Finnhub 前必须核对
+## Before using Finnhub
 
-`data/fundamentals_normalizer.py` 里的字段名和单位是按 Finnhub 公开文档写的，**还没有用真实账户的返回验证过**：
+The field names and units in `data/fundamentals_normalizer.py` follow Finnhub's public documentation and **have not yet been verified against a live account response**:
 
-- `marketCapitalization` 的单位是百万；
-- `roeTTM` 是百分比（150 表示 150%）；
-- `totalDebt/totalEquityQuarterly` 是普通比率；
-- 报告期取自 `series.quarterly`。
+- `marketCapitalization` is in millions;
+- `roeTTM` is a percentage (150 means 150%);
+- `totalDebt/totalEquityQuarterly` is a plain ratio;
+- the reporting period is taken from `series.quarterly`.
 
-请先运行 `inspect_finnhub.py`，对照实际输出调整 `FINNHUB_FIELD_MAP`。Finnhub 的 metric 接口只提供比率，不提供原始净利润和权益，所以在 Finnhub 模式下走的是比率推导路径。取不到的字段一律保持为空，不会被编造或替代。
+Run `inspect_finnhub.py` first and adjust `FINNHUB_FIELD_MAP` to match the actual output. Finnhub's metric endpoint provides ratios only, not raw net income or equity, so Finnhub mode uses the ratio-derived path. Fields that cannot be fetched stay empty; nothing is invented or substituted.
 
-## 接入现有的 Stock Basket Portfolio Simulator
+## Integrating into an existing portfolio simulator
 
-- `portfolio/` 下的模块不依赖 Streamlit，可以直接复制过去。
-- 把你现有的持仓转换成 `Holding(ticker, shares, price, target_weight)`，然后调用 `analyze_portfolio(...)` 和 `constituent_rows(...)`。
-- Dashboard 中调用 `render_portfolio_fundamentals(results)` 和 `render_constituents(rows)`。
+- The modules in `portfolio/` do not depend on Streamlit and can be copied over directly.
+- Convert your holdings into `Holding(ticker, shares, price, target_weight)`, then call `analyze_portfolio(...)` and `constituent_rows(...)`.
+- In the dashboard, call `render_portfolio_fundamentals(results)` and `render_constituents(rows)`.
