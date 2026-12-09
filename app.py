@@ -37,12 +37,27 @@ if "holdings_df" not in st.session_state:
 
 SOURCES = ["Yahoo Finance (live)", "Finnhub (live)", "Demo (synthetic)"]
 
+
+def _secret(name: str):
+    """Read a key from Streamlit secrets (Manage app -> Settings -> Secrets) without failing locally."""
+    try:
+        return st.secrets.get(name)
+    except Exception:  # noqa: BLE001 - no secrets file when running locally
+        return None
+
+
+APP_FINNHUB_KEY = _secret("FINNHUB_API_KEY") or os.environ.get("FINNHUB_API_KEY")
+
 with st.sidebar:
     st.header("Data")
-    source = st.radio("Fundamentals source", SOURCES, key="source")
+    source = st.radio("Fundamentals source", SOURCES, key="source", index=1 if APP_FINNHUB_KEY else 0)
     api_key = None
     if source.startswith("Finnhub"):
-        api_key = st.text_input("Finnhub API key", value=os.environ.get("FINNHUB_API_KEY", ""), type="password")
+        if APP_FINNHUB_KEY:
+            api_key = APP_FINNHUB_KEY
+            st.caption("Using this app's Finnhub key.")
+        else:
+            api_key = st.text_input("Finnhub API key", type="password")
     if source.startswith("Yahoo"):
         st.caption("Free, no key. Unofficial: fields can change and Yahoo may rate-limit.")
     if not source.startswith("Demo") and st.button("Refresh data"):
@@ -126,6 +141,15 @@ else:
                 try:
                     prices[t] = client.quote(t)
                 except Exception as e:  # noqa: BLE001 - shown to the user
+                    try:  # fall back to Yahoo's price, which works from cloud servers
+                        import yfinance as yf
+                        p = float(yf.Ticker(t).fast_info.last_price)
+                        if p > 0:
+                            prices[t] = p
+                            errs.setdefault(t, "price from Yahoo")
+                            continue
+                    except Exception:  # noqa: BLE001
+                        pass
                     errs.setdefault(t, f"price: {e}")
             return cons, errs, prices
 
