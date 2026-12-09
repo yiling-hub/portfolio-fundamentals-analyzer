@@ -142,7 +142,12 @@ else:
         holdings.append(Holding(t, shares=float(r["Shares"] or 0), price=prices.get(t),
                                 target_weight=None if pd.isna(r["Target weight %"]) else float(r["Target weight %"])))
     if errors:
-        st.warning("Data problems: " + "; ".join(f"{t}: {e}" for t, e in errors.items()))
+        st.warning("Data notes: " + " · ".join(f"{t}: {e}" for t, e in errors.items()))
+    if basis is WeightBasis.CURRENT:
+        unpriced = [h.ticker for h in holdings if not h.price]
+        if unpriced and len(unpriced) < len(holdings):
+            st.warning(f"No price for {', '.join(unpriced)}: left out of current weights.")
+            holdings = [h for h in holdings if h.price]
     if prices:
         st.caption("Prices: " + " · ".join(f"{t} {p:,.2f}" for t, p in prices.items()))
 

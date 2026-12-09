@@ -115,28 +115,70 @@ def yahoo_price(info: dict[str, Any]) -> Optional[float]:
     return None
 
 
+FUNDAMENTAL_KEYS = ("marketCap", "trailingPE", "priceToBook", "returnOnEquity", "debtToEquity", "trailingEps")
+
+
+def _fallback_price(tk) -> tuple[Optional[float], Optional[str]]:
+    """Price from fast_info, then from recent daily history (Yahoo's chart endpoint,
+    which usually still answers when the quote/summary endpoint is limited)."""
+    try:
+        fi = tk.fast_info
+        v = _num(getattr(fi, "last_price", None))
+        if v and v > 0:
+            return v, "fast_info"
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        h = tk.history(period="5d", auto_adjust=False)
+        closes = h["Close"].dropna()
+        if len(closes):
+            return float(closes.iloc[-1]), "last close"
+    except Exception:  # noqa: BLE001
+        pass
+    return None, None
+
+
 def fetch_yahoo(tickers: list[str]) -> tuple[list[ConstituentFundamentals], dict[str, float], dict[str, str]]:
-    """Returns (fundamentals, prices, errors). Failures are reported, never faked."""
+    """Returns (fundamentals, prices, notes). Problems are reported, never faked."""
     import yfinance as yf
 
-    cons, prices, errors = [], {}, {}
+    cons, prices, notes = [], {}, {}
     for t in tickers:
+        msgs = []
         try:
             tk = yf.Ticker(t)
-            info = tk.info or {}
-            if not info or info.get("quoteType") not in (None, "EQUITY"):
-                errors[t] = f"not an equity on Yahoo (quoteType={info.get('quoteType')!r})"
+            try:
+                info = tk.info or {}
+            except Exception as e:  # noqa: BLE001
+                info, _ = {}, msgs.append(f"summary request failed ({e})")
+            if info.get("quoteType") not in (None, "EQUITY"):
+                notes[t] = f"not an equity on Yahoo (quoteType={info.get('quoteType')!r})"
                 continue
+            have = [k for k in FUNDAMENTAL_KEYS if info.get(k) is not None]
+            if not have:
+                msgs.append(f"Yahoo returned no fundamentals ({len(info)} fields; possibly rate-limited)")
             try:
                 inc, bal = tk.quarterly_income_stmt, tk.quarterly_balance_sheet
             except Exception:  # noqa: BLE001 - statements are optional
                 inc = bal = None
-            cons.append(normalize_yahoo(t, info, inc, bal))
+            c = normalize_yahoo(t, info, inc, bal)
             p = yahoo_price(info)
+            if not p:
+                p, how = _fallback_price(tk)
+                if p:
+                    msgs.append(f"price from {how}")
             if p:
                 prices[t] = p
+                if c.market_currency is None:
+                    try:
+                        c.market_currency = getattr(tk.fast_info, "currency", None)
+                    except Exception:  # noqa: BLE001
+                        pass
             else:
-                errors[t] = "no current price"
+                msgs.append("no current price")
+            cons.append(c)
         except Exception as e:  # noqa: BLE001 - network / Yahoo errors shown to the user
-            errors[t] = f"Yahoo request failed: {e}"
-    return cons, prices, errors
+            msgs.append(f"Yahoo request failed: {e}")
+        if msgs:
+            notes[t] = "; ".join(msgs)
+    return cons, prices, notes
