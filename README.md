@@ -5,10 +5,14 @@ Look-through fundamentals for a user-built stock basket (a Custom Portfolio / ET
 ```bash
 pip install -r requirements.txt
 streamlit run app.py                    # live data from Yahoo Finance by default (free, no API key)
-python -m pytest -q                     # run the 26 tests
+python -m pytest -q                     # run the 31 tests
 python inspect_yahoo.py AAPL JPM TSM    # check the fields Yahoo returns
 FINNHUB_API_KEY=xxx python inspect_finnhub.py AAPL JPM TSM   # check Finnhub fields before using live data
 ```
+
+## Your holdings
+
+Holdings (ticker, shares, target weight) live in `portfolio.csv` and load automatically, so they are typed once, not on every visit. Market data still refreshes on its own. In the app you can edit the table, **Save as default** (writes `portfolio.csv`), **Download holdings CSV**, or **Load a holdings CSV**. On Streamlit Community Cloud a saved file lasts only until the app restarts: commit `portfolio.csv` to GitHub to change the default permanently.
 
 ## Methodology
 
@@ -59,10 +63,12 @@ data/
   fundamentals.py             # Finnhub requests + 12-hour disk cache
   fundamentals_normalizer.py  # Finnhub fields → internal model (with unit conversion)
   sample_data.py              # synthetic demo data (fictional companies)
+  holdings_store.py           # load / save / validate the holdings CSV
 dashboard/
   portfolio_fundamentals.py   # portfolio metric cards + EPS explanation card
   fundamentals_view.py        # constituents breakdown table
 app.py                        # Streamlit entry point
+portfolio.csv                 # default holdings, loaded on start
 inspect_yahoo.py              # prints raw Yahoo responses to verify the field mapping
 inspect_finnhub.py            # prints raw Finnhub responses to verify the field mapping
 tests/

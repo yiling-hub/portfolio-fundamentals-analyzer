@@ -25,3 +25,11 @@ def test_demo_dashboard_and_weight_toggle():
     assert _values(at) != cur
     assert any("Target-weighted estimate" in c.value for c in at.caption)
     assert any("Coverage" in c.value and "Data as of" in c.value for c in at.caption)
+
+
+def test_live_mode_shows_holdings_controls():
+    at = AppTest.from_file(APP, default_timeout=120)
+    at.run()  # default source = Yahoo; network may be unavailable, must not crash
+    assert not at.exception
+    assert any(h.value == "Holdings" for h in at.subheader)
+    assert any(h.value == "Your holdings" for h in at.sidebar.header)

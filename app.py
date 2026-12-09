@@ -24,10 +24,16 @@ st.caption(
     "look-through aggregates of the holdings, not averages of company ratios."
 )
 
-LIVE_DEFAULT = pd.DataFrame(
-    {"Ticker": ["AAPL", "MSFT", "NVDA", "JPM", "TSM"], "Shares": [20, 8, 25, 10, 12],
-     "Target weight %": [25, 25, 20, 15, 15]}
-)
+from data.holdings_store import HoldingsFileError, holdings_to_csv, load_holdings, save_holdings
+
+# Holdings are kept in session state so they survive reruns; portfolio.csv is the saved copy.
+if "holdings_df" not in st.session_state:
+    try:
+        st.session_state.holdings_df = load_holdings()
+    except HoldingsFileError as e:
+        st.warning(f"portfolio.csv could not be read ({e}); using the example holdings.")
+        st.session_state.holdings_df = load_holdings(b"Ticker,Shares\nAAPL,1\n")
+    st.session_state.editor_version = 0
 
 SOURCES = ["Yahoo Finance (live)", "Finnhub (live)", "Demo (synthetic)"]
 
@@ -65,7 +71,34 @@ if source.startswith("Demo"):
             hide_index=True,
         )
 else:
-    edited = st.data_editor(LIVE_DEFAULT, num_rows="dynamic", hide_index=True, key="holdings")
+    st.subheader("Holdings")
+    st.caption("Market data refreshes automatically. Only edit this table when you buy or sell; "
+               "then Save, or Download the CSV to keep a copy.")
+    edited = st.data_editor(
+        st.session_state.holdings_df, num_rows="dynamic", hide_index=True,
+        key=f"holdings_{st.session_state.editor_version}",
+    )
+    with st.sidebar:
+        st.header("Your holdings")
+        up = st.file_uploader("Load a holdings CSV", type="csv",
+                              help="Columns: Ticker, Shares, Target weight %")
+        if up is not None and st.session_state.get("loaded_upload") != up.file_id:
+            try:
+                st.session_state.holdings_df = load_holdings(up.getvalue())
+                st.session_state.loaded_upload = up.file_id
+                st.session_state.editor_version += 1
+                st.rerun()
+            except HoldingsFileError as e:
+                st.error(f"Could not load that file: {e}")
+        try:
+            csv_bytes = holdings_to_csv(edited)
+            st.download_button("Download holdings CSV", csv_bytes, "portfolio.csv", "text/csv")
+            if st.button("Save as default (portfolio.csv)"):
+                save_holdings(edited)
+                st.success("Saved. On Streamlit Cloud this lasts until the app restarts; "
+                           "commit portfolio.csv to GitHub to make it permanent.")
+        except HoldingsFileError as e:
+            st.error(f"Holdings table has a problem: {e}")
     rows = edited.dropna(subset=["Ticker"])
     tickers = tuple(dict.fromkeys(str(t).strip().upper() for t in rows["Ticker"] if str(t).strip()))
 
