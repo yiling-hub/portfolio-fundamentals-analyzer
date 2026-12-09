@@ -10,6 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from dashboard.fundamentals_view import render_constituents
+from dashboard.history_view import render_history
 from dashboard.portfolio_fundamentals import render_portfolio_fundamentals
 from data.sample_data import demo_constituents, demo_holdings
 from portfolio.fundamentals_aggregator import analyze_portfolio, constituent_rows
@@ -24,15 +25,18 @@ st.caption(
     "look-through aggregates of the holdings, not averages of company ratios."
 )
 
-from data.holdings_store import HoldingsFileError, holdings_to_csv, load_holdings, save_holdings
+from data.holdings_store import (
+    HoldingsFileError, allocation_detail, allocation_ok, allocation_total, clean_allocation,
+    load_portfolio, portfolio_to_csv, save_portfolio, scale_to_100,
+)
 
-# Holdings are kept in session state so they survive reruns; portfolio.csv is the saved copy.
-if "holdings_df" not in st.session_state:
+# The portfolio lives in session state so it survives reruns; portfolio.csv is the saved copy.
+if "alloc_df" not in st.session_state:
     try:
-        st.session_state.holdings_df = load_holdings()
+        st.session_state.total, st.session_state.alloc_df = load_portfolio()
     except HoldingsFileError as e:
-        st.warning(f"portfolio.csv could not be read ({e}); using the example holdings.")
-        st.session_state.holdings_df = load_holdings(b"Ticker,Shares\nAAPL,1\n")
+        st.warning(f"portfolio.csv could not be read ({e}); using the example portfolio.")
+        st.session_state.total, st.session_state.alloc_df = load_portfolio(b"Ticker,Amount\nAAPL,10000\n")
     st.session_state.editor_version = 0
 
 SOURCES = ["Yahoo Finance (live)", "Finnhub (live)", "Demo (synthetic)"]
@@ -67,16 +71,16 @@ with st.sidebar:
 
 cfg = FundamentalsConfig(coverage_threshold=threshold, exclude_financials_from_de=excl_fin)
 
-basis_label = st.radio(
-    "Weighting basis", ["Current Weights", "Target Weights"], horizontal=True, key="basis",
-    help="Current = holding market value / total equity holdings market value (cash excluded). "
-         "Target = weights set in the Portfolio Builder.",
-)
-basis = WeightBasis.CURRENT if basis_label.startswith("Current") else WeightBasis.TARGET
-
 constituents, holdings, errors = [], [], {}
+total = None
 
 if source.startswith("Demo"):
+    basis_label = st.radio(
+        "Weighting basis", ["Current Weights", "Target Weights"], horizontal=True, key="basis",
+        help="Current = holding market value / total equity holdings market value (cash excluded). "
+             "Target = target weights of the demo basket.",
+    )
+    basis = WeightBasis.CURRENT if basis_label.startswith("Current") else WeightBasis.TARGET
     st.info("Demo mode: fictional tickers and made-up numbers that exercise every edge case.")
     constituents, holdings = demo_constituents(), demo_holdings()
     with st.expander("Holdings"):
@@ -86,36 +90,63 @@ if source.startswith("Demo"):
             hide_index=True,
         )
 else:
-    st.subheader("Holdings")
-    st.caption("Market data refreshes automatically. Only edit this table when you buy or sell; "
-               "then Save, or Download the CSV to keep a copy.")
+    basis = WeightBasis.ALLOCATION
+    st.subheader("Your portfolio")
+    st.caption("Enter how much you invest in total and split it by percentage. "
+               "Prices and fundamentals update automatically.")
+    total = st.number_input("Total investment (USD)", min_value=0.0, step=1000.0,
+                            value=float(st.session_state.total), format="%.2f")
+    st.session_state.total = total
     edited = st.data_editor(
-        st.session_state.holdings_df, num_rows="dynamic", hide_index=True,
-        key=f"holdings_{st.session_state.editor_version}",
+        st.session_state.alloc_df, num_rows="dynamic", hide_index=True,
+        key=f"alloc_{st.session_state.editor_version}",
+        column_config={
+            "Ticker": st.column_config.TextColumn("Ticker", help="Stock symbol, e.g. AAPL"),
+            "Allocation %": st.column_config.NumberColumn(
+                "Allocation %", min_value=0.0, max_value=100.0, step=0.5, format="%.2f %%"),
+        },
     )
+    try:
+        alloc = clean_allocation(edited)
+    except HoldingsFileError as e:
+        st.error(f"Portfolio table has a problem: {e}")
+        st.stop()
+    alloc_sum = allocation_total(alloc)
+    sum_col, fix_col = st.columns([3, 1])
+    if allocation_ok(alloc):
+        sum_col.success(f"Allocations add up to 100% of ${total:,.2f}.")
+    else:
+        sum_col.error(f"Allocations add up to {alloc_sum:.2f}%, not 100%. "
+                      f"{'Add' if alloc_sum < 100 else 'Remove'} {abs(100 - alloc_sum):.2f} points, "
+                      "or scale them.")
+        if fix_col.button("Scale to 100%"):
+            st.session_state.alloc_df = scale_to_100(alloc)
+            st.session_state.editor_version += 1
+            st.rerun()
+
     with st.sidebar:
-        st.header("Your holdings")
-        up = st.file_uploader("Load a holdings CSV", type="csv",
-                              help="Columns: Ticker, Shares, Target weight %")
+        st.header("Your portfolio")
+        up = st.file_uploader("Load a portfolio CSV", type="csv",
+                              help="Columns: Ticker, Amount (USD). Allocation % is worked out from the amounts.")
         if up is not None and st.session_state.get("loaded_upload") != up.file_id:
             try:
-                st.session_state.holdings_df = load_holdings(up.getvalue())
+                st.session_state.total, st.session_state.alloc_df = load_portfolio(up.getvalue())
                 st.session_state.loaded_upload = up.file_id
                 st.session_state.editor_version += 1
                 st.rerun()
             except HoldingsFileError as e:
                 st.error(f"Could not load that file: {e}")
-        try:
-            csv_bytes = holdings_to_csv(edited)
-            st.download_button("Download holdings CSV", csv_bytes, "portfolio.csv", "text/csv")
-            if st.button("Save as default (portfolio.csv)"):
-                save_holdings(edited)
-                st.success("Saved. On Streamlit Cloud this lasts until the app restarts; "
-                           "commit portfolio.csv to GitHub to make it permanent.")
-        except HoldingsFileError as e:
-            st.error(f"Holdings table has a problem: {e}")
-    rows = edited.dropna(subset=["Ticker"])
-    tickers = tuple(dict.fromkeys(str(t).strip().upper() for t in rows["Ticker"] if str(t).strip()))
+        st.download_button("Download portfolio CSV", portfolio_to_csv(total, alloc), "portfolio.csv", "text/csv")
+        if st.button("Save as default (portfolio.csv)"):
+            save_portfolio(total, alloc)
+            st.success("Saved. On Streamlit Cloud this lasts until the app restarts; "
+                       "commit portfolio.csv to GitHub to make it permanent.")
+
+    if not allocation_ok(alloc) or alloc.empty or total <= 0:
+        st.info("Fix the allocation above to see the portfolio fundamentals.")
+        st.stop()
+
+    tickers = tuple(alloc["Ticker"])
 
     if source.startswith("Yahoo"):
         from data.yahoo import fetch_yahoo
@@ -130,28 +161,11 @@ else:
         if not api_key:
             st.warning("Enter a Finnhub API key in the sidebar.")
             st.stop()
-        from data.fundamentals import FinnhubClient, FinnhubError, load_fundamentals
+        from data.fundamentals import FinnhubError, fetch_finnhub
 
         @st.cache_data(ttl=300, show_spinner="Fetching from Finnhub…")
         def fetch_fh(tickers: tuple[str, ...], key: str):
-            client = FinnhubClient(api_key=key)
-            cons, errs = load_fundamentals(list(tickers), client)
-            prices = {}
-            for t in tickers:
-                try:
-                    prices[t] = client.quote(t)
-                except Exception as e:  # noqa: BLE001 - shown to the user
-                    try:  # fall back to Yahoo's price, which works from cloud servers
-                        import yfinance as yf
-                        p = float(yf.Ticker(t).fast_info.last_price)
-                        if p > 0:
-                            prices[t] = p
-                            errs.setdefault(t, "price from Yahoo")
-                            continue
-                    except Exception:  # noqa: BLE001
-                        pass
-                    errs.setdefault(t, f"price: {e}")
-            return cons, errs, prices
+            return fetch_finnhub(list(tickers), key)
 
         try:
             constituents, errors, prices = fetch_fh(tickers, api_key)
@@ -159,28 +173,38 @@ else:
             st.error(str(e))
             st.stop()
 
-    for _, r in rows.iterrows():
-        t = str(r["Ticker"]).strip().upper()
-        if not t:
-            continue
-        holdings.append(Holding(t, shares=float(r["Shares"] or 0), price=prices.get(t),
-                                target_weight=None if pd.isna(r["Target weight %"]) else float(r["Target weight %"])))
     if errors:
         st.warning("Data notes: " + " · ".join(f"{t}: {e}" for t, e in errors.items()))
-    if basis is WeightBasis.CURRENT:
-        unpriced = [h.ticker for h in holdings if not h.price]
-        if unpriced and len(unpriced) < len(holdings):
-            st.warning(f"No price for {', '.join(unpriced)}: left out of current weights.")
-            holdings = [h for h in holdings if h.price]
-    if prices:
-        st.caption("Prices: " + " · ".join(f"{t} {p:,.2f}" for t, p in prices.items()))
+
+    detail = allocation_detail(total, alloc, prices)
+    st.dataframe(
+        detail, hide_index=True, width="stretch",
+        column_config={
+            "Allocation %": st.column_config.NumberColumn(format="%.2f %%"),
+            "Amount": st.column_config.NumberColumn("Amount (USD)", format="dollar"),
+            "Price": st.column_config.NumberColumn("Price (USD)", format="dollar"),
+            "Shares": st.column_config.NumberColumn("Shares at this price", format="%.4f"),
+        },
+    )
+    holdings = [
+        Holding(row["Ticker"],
+                shares=float(row["Shares"]) if pd.notna(row["Shares"]) else 0.0,
+                price=float(row["Price"]) if pd.notna(row["Price"]) else None,
+                target_weight=float(row["Allocation %"]))
+        for _, row in detail.iterrows()
+    ]
 
 try:
     results = analyze_portfolio(constituents, holdings, basis, cfg)
     rows = constituent_rows(constituents, holdings, basis, cfg)
 except WeightError as e:
-    st.error(f"Cannot compute {basis_label.lower()}: {e}")
+    st.error(f"Cannot compute weights: {e}")
     st.stop()
 
 render_portfolio_fundamentals(results)
+e1k = results["earnings_per_1000"].value
+if total and e1k is not None:
+    st.info(f"For your ${total:,.0f}: about ${total / 1000 * e1k:,.0f} of the companies' annual (TTM) "
+            "earnings is attributable to you.")
 render_constituents(rows)
+render_history()

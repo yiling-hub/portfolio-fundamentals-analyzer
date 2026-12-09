@@ -84,3 +84,26 @@ def load_fundamentals(
         except (FinnhubError, requests.RequestException) as e:
             errors[t] = str(e)
     return out, errors
+
+
+def fetch_finnhub(tickers: list[str], api_key: str) -> tuple[list[ConstituentFundamentals], dict[str, str], dict[str, float]]:
+    """Fundamentals and prices from Finnhub. A price Finnhub cannot give falls back to
+    Yahoo's quote (which works from cloud servers). Returns (fundamentals, notes, prices)."""
+    client = FinnhubClient(api_key=api_key)
+    cons, notes = load_fundamentals(list(tickers), client)
+    prices: dict[str, float] = {}
+    for t in tickers:
+        try:
+            prices[t] = client.quote(t)
+        except Exception as e:  # noqa: BLE001 - reported, not hidden
+            try:
+                import yfinance as yf
+                p = float(yf.Ticker(t).fast_info.last_price)
+                if p > 0:
+                    prices[t] = p
+                    notes.setdefault(t, "price from Yahoo")
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
+            notes.setdefault(t, f"price: {e}")
+    return cons, notes, prices

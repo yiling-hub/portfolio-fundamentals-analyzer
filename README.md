@@ -5,14 +5,27 @@ Look-through fundamentals for a user-built stock basket (a Custom Portfolio / ET
 ```bash
 pip install -r requirements.txt
 streamlit run app.py                    # live data from Yahoo Finance by default (free, no API key)
-python -m pytest -q                     # run the 31 tests
+python -m pytest -q                     # run the 40 tests
 python inspect_yahoo.py AAPL JPM TSM    # check the fields Yahoo returns
 FINNHUB_API_KEY=xxx python inspect_finnhub.py AAPL JPM TSM   # check Finnhub fields before using live data
 ```
 
-## Your holdings
+## Your portfolio
 
-Holdings (ticker, shares, target weight) live in `portfolio.csv` and load automatically, so they are typed once, not on every visit. Market data still refreshes on its own. In the app you can edit the table, **Save as default** (writes `portfolio.csv`), **Download holdings CSV**, or **Load a holdings CSV**. On Streamlit Community Cloud a saved file lasts only until the app restarts: commit `portfolio.csv` to GitHub to change the default permanently.
+Enter a **total investment** and split it across tickers by **allocation %** (must add up to 100%; a *Scale to 100%* button fixes a table that doesn't). The app shows the dollar amount and the implied (fractional) number of shares at today's price for each holding. Portfolio weights are the allocation percentages.
+
+The portfolio is saved as `portfolio.csv` with one dollar amount per ticker (`Ticker,Amount`); total and percentages are worked out from it. In the app you can **Save as default**, **Download portfolio CSV**, or **Load a portfolio CSV**. On Streamlit Community Cloud a saved file lasts only until the app restarts: commit `portfolio.csv` to GitHub to change the default permanently.
+
+## Tracking history
+
+Each fetch is a snapshot of one moment, so the portfolio in `portfolio.csv` is also recorded every weekday:
+
+- `.github/workflows/daily_snapshot.yml` runs `snapshot.py` at 21:30 UTC on weekdays (after the US close), or on demand from the Actions tab.
+- `snapshot.py` computes the portfolio metrics with Finnhub (repository secret `FINNHUB_API_KEY`) and appends one row to `history/portfolio_history.csv` and one row per holding to `history/constituent_history.csv`. A rerun on the same day replaces that day's row; a day with too little data is not saved.
+- Every row records the basket it was computed for (tickers and %), and the chart warns when the tracked portfolio changed.
+- The app's **Tracking history** section charts portfolio P/E, P/B, ROE, D/E and earnings per $1,000 over time, plus each holding's price and ratios.
+
+Because the workflow commits to the repository, run `git pull` before pushing local changes.
 
 ## Methodology
 
@@ -58,17 +71,20 @@ portfolio/
   fundamentals_validation.py  # period, currency and outlier checks; derives E/P, B/M, D/M
   fundamentals_aggregator.py  # calculate_portfolio_pe/pb/roe/debt_to_equity, earnings_per_1000, coverage
   weights.py                  # current_weights / target_weights (never mixed)
+  tracking.py                 # snapshot rows, history files
 data/
   yahoo.py                    # Yahoo Finance (yfinance) fetch + field mapping
   fundamentals.py             # Finnhub requests + 12-hour disk cache
   fundamentals_normalizer.py  # Finnhub fields → internal model (with unit conversion)
   sample_data.py              # synthetic demo data (fictional companies)
-  holdings_store.py           # load / save / validate the holdings CSV
+  holdings_store.py           # load / save / validate the portfolio CSV (amounts, allocation %)
 dashboard/
   portfolio_fundamentals.py   # portfolio metric cards + EPS explanation card
   fundamentals_view.py        # constituents breakdown table
+  history_view.py             # tracking history charts
 app.py                        # Streamlit entry point
-portfolio.csv                 # default holdings, loaded on start
+snapshot.py                   # daily snapshot of portfolio.csv into history/
+portfolio.csv                 # tracked portfolio: Ticker, Amount
 inspect_yahoo.py              # prints raw Yahoo responses to verify the field mapping
 inspect_finnhub.py            # prints raw Finnhub responses to verify the field mapping
 tests/

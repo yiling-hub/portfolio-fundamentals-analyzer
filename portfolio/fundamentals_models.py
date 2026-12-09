@@ -32,10 +32,15 @@ class MetricStatus(str, Enum):
 class WeightBasis(str, Enum):
     CURRENT = "current"  # holding market value / total equity holdings market value
     TARGET = "target"    # user-defined target weights from the Portfolio Builder
+    ALLOCATION = "allocation"  # total investment split by allocation % (same maths as TARGET)
 
     @property
     def label(self) -> str:
-        return "Based on current weights" if self is WeightBasis.CURRENT else "Target-weighted estimate"
+        return {
+            WeightBasis.CURRENT: "Based on current weights",
+            WeightBasis.TARGET: "Target-weighted estimate",
+            WeightBasis.ALLOCATION: "Based on your allocation",
+        }[self]
 
 
 @dataclass
